@@ -74,10 +74,22 @@ async function locationName(place){
   }catch{}
 }
 function locate(){
-  if(!navigator.geolocation){if(!current)load(home,false);return toast('Location unavailable. Search by city.')}
+  const startedAt=revision;
+  function unavailable(){
+    if(startedAt!==revision)return;
+    const message='Location unavailable. Search by city.';
+    if(!current)load(home,false);
+    else note(message);
+    toast(message);
+  }
+  if(!navigator.geolocation)return unavailable();
   note('Locating…');
-  navigator.geolocation.getCurrentPosition(async ({coords})=>{const p={name:'Current location',...coordinates(coords)};await load(p,false);if(current?.place===p)locationName(p)},
-    ()=>{if(!current)load(home,false);toast('Location unavailable. Search by city.')},{timeout:10000});
+  navigator.geolocation.getCurrentPosition(async ({coords})=>{
+    if(startedAt!==revision)return;
+    const p={name:'Current location',...coordinates(coords)};
+    await load(p,false);
+    if(current?.place===p)locationName(p);
+  },unavailable,{timeout:10000});
 }
 $('gps').onclick=locate;
 $('voice').onclick=()=>{
@@ -94,6 +106,23 @@ $('voice').onclick=()=>{
   try{mic.start();$('speech').showModal()}catch{note('Microphone unavailable. Type a city instead.')}
 
 };
+const percent = value => Number.isFinite(value) ? value+'%' : '—';
+function validateForecast(data){
+  if(!data?.current?.time || !Number.isFinite(data.current.temperature_2m) || !data.timezone)
+    throw Error('Missing current weather');
+
+  const required={
+    hourly:['time','temperature_2m','relative_humidity_2m','wind_speed_10m','surface_pressure','weather_code','precipitation_probability','uv_index','visibility','dew_point_2m','is_day'],
+    daily:['time','temperature_2m_min','temperature_2m_max','weather_code','sunrise','sunset','precipitation_probability_max']
+  };
+  for(const [section,fields] of Object.entries(required)){
+    const size=data[section]?.time?.length;
+    if(!size || fields.some(key=>!Array.isArray(data[section][key])||data[section][key].length<size))
+      throw Error('Missing '+section+' forecast');
+  }
+  if(data.daily.time.length!==7 || data.daily.time.some(date=>!Number.isFinite(Date.parse(date+'T12:00'))) ||
+     data.hourly.time.length<24)throw Error('Incomplete forecast');
+}
 async function load(place,remember=true) {
   const id=++revision;
   if(!current)$('loading').hidden=false;
@@ -101,13 +130,16 @@ async function load(place,remember=true) {
   $('matches').replaceChildren();
   note('Updating '+place.name+'…');
   const coords=coordinates(place);
-  const air=request('https://air-quality-api.open-meteo.com/v1/air-quality',{...coords,current:'us_aqi'}).catch(()=>null);
-  let data;
+
+  let data,formatter;
   try {
     data=await request(forecast,{...coords,timezone:'auto',forecast_days:7,
       current:'temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code,is_day,cloud_cover,surface_pressure,precipitation',
       hourly:'temperature_2m,relative_humidity_2m,wind_speed_10m,surface_pressure,weather_code,precipitation_probability,uv_index,visibility,dew_point_2m,is_day',
       daily:'temperature_2m_min,temperature_2m_max,weather_code,sunrise,sunset,precipitation_probability_max'});
+    validateForecast(data);
+    formatter=current?.data.timezone===data.timezone ? current.formatter :
+      new Intl.DateTimeFormat('en-GB',{timeZone:data.timezone,weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit',second:'2-digit'});
   } catch {
     if(id===revision){
       note('Could not update '+place.name+'. '+(current?'Previous forecast still displayed. ':''));
@@ -122,7 +154,7 @@ async function load(place,remember=true) {
   }
   if(id!==revision)return;
   const start=Math.max(0,data.hourly.time.findLastIndex(t=>t<=data.current.time));
-  current={place,data,start,aqi:null,formatter:new Intl.DateTimeFormat("en-GB",{timeZone:data.timezone,weekday:"long",day:"numeric",month:"long",hour:"2-digit",minute:"2-digit",second:"2-digit"})};
+  current={place,data,start,aqi:null,formatter};
   if(remember){
     recent=[place,...recent.filter(x=>!same(x,place))].slice(0,6);
     save('recent',recent);
@@ -130,8 +162,13 @@ async function load(place,remember=true) {
   $('loading').hidden=true; $('dashboard').hidden=false;
   note('Updated '+data.current.time.slice(11)+' · '+data.timezone.replaceAll('_',' '));
   render(); showMap(); lists();watchSections();
-  const result=await air;
-  if(id===revision){current.aqi=result?.current?.us_aqi??null; if(detailsReady)highlights();}
+  await updateAir(current);
+}
+async function updateAir(record){
+  if(!detailsReady||record.airRequested)return;
+  record.airRequested=true;
+  const result=await request('https://air-quality-api.open-meteo.com/v1/air-quality',{...coordinates(record.place),current:'us_aqi'}).catch(()=>null);
+  if(record===current){current.aqi=result?.current?.us_aqi??null; if(detailsReady)highlights();}
 }
 function clock(){
   if(current)$('time').textContent=current.formatter.format(new Date());
@@ -156,7 +193,7 @@ function renderHours(){
   const {data:{hourly:h},start}=current;
   $('hours').innerHTML=h.time.slice(start,start+24).map((t,j)=>{
     const i=start+j;
-    return '<article><small>'+t.slice(11)+'</small><span>'+weather(h.weather_code[i],h.is_day[i])[0]+'</span><b>'+temp(h.temperature_2m[i])+'</b><br><small>'+h.precipitation_probability[i]+'%</small></article>';
+    return '<article><small>'+t.slice(11)+'</small><span>'+weather(h.weather_code[i],h.is_day[i])[0]+'</span><b>'+temp(h.temperature_2m[i])+'</b><br><small>'+percent(h.precipitation_probability[i])+'</small></article>';
   }).join('');
 }
 function renderDetails(){
@@ -164,7 +201,7 @@ function renderDetails(){
   const shortDay=new Intl.DateTimeFormat('en',{weekday:'short'});
   $('week').innerHTML=d.time.map((t,i)=>{
     const day=i?shortDay.format(new Date(t+'T12:00')):'Today';
-    return '<div class="day"><b>'+day+'</b><span>'+weather(d.weather_code[i])[0]+'</span><small>'+d.precipitation_probability_max[i]+'%</small><span>'+temp(d.temperature_2m_min[i])+' / <b>'+temp(d.temperature_2m_max[i])+'</b></span></div>';
+    return '<div class="day"><b>'+day+'</b><span>'+weather(d.weather_code[i])[0]+'</span><small>'+percent(d.precipitation_probability_max[i])+'</small><span>'+temp(d.temperature_2m_min[i])+' / <b>'+temp(d.temperature_2m_max[i])+'</b></span></div>';
   }).join('');
   highlights();
 }
@@ -190,13 +227,13 @@ function highlights(){
   $('alerts').classList.toggle('warning',flags.length>0);
   cards('metrics',{
     'US AQI':quality+(aqi==null?'':'<span class="ring" style="--fill:'+Math.min(100,aqi/5)+'%"></span>'),'UV index':(uv??'—')+' · '+level+(uv==null?'':'<meter min="0" max="12" low="3" high="8" optimum="0" aria-label="UV index" value="'+uv+'"></meter>'),'Sunrise / sunset':d.sunrise[0]?.slice(11)+' / '+d.sunset[0]?.slice(11),
-    Visibility:(h.visibility[i]/1000).toFixed(1)+' km',Pressure:c.surface_pressure+' hPa','Cloud cover':c.cloud_cover+'%',
-    'Rain chance':rain+'%','Wind direction':direction+' '+c.wind_direction_10m+'°','Dew point':temp(h.dew_point_2m[i]),
+    Visibility:Number.isFinite(h.visibility[i])?(h.visibility[i]/1000).toFixed(1)+' km':'—',Pressure:c.surface_pressure+' hPa','Cloud cover':c.cloud_cover+'%',
+    'Rain chance':percent(rain),'Wind direction':direction+' '+c.wind_direction_10m+'°','Dew point':temp(h.dew_point_2m[i]),
     Precipitation:c.precipitation+' mm','Storm forecast':storm?'Yes':'No','Low / high':temp(d.temperature_2m_min[0])+' / '+temp(d.temperature_2m_max[0])
   });
   cards('insights',{'Today':c.temperature_2m>=35?'Plan breaks in the shade.':c.precipitation>0?'Rain now. Take an umbrella.':d.precipitation_probability_max[0]>=50?'Pack an umbrella.':uv>=3?'Bring sun protection.':'Check the hourly outlook before leaving.',
     'Air quality':aqi==null?'No air data available.':aqi>100?'Consider reducing outdoor exertion.':'US AQI is 100 or below.',
-    'Outdoor outlook':storm?'Thunderstorms forecast today.':c.wind_speed_10m>=40?'Strong winds right now.':rain>=50?'Rain likely this hour.':'No storm or strong wind flag.'});
+    'Outdoor outlook':storm?'Thunderstorms forecast today.':rain==null?'Rain probability unavailable.':c.wind_speed_10m>=40?'Strong winds right now.':rain>=50?'Rain likely this hour.':'No storm or strong wind flag.'});
 }
 function plot(){
   if(!chartsReady)return;
@@ -279,7 +316,7 @@ function near(id,fn){
   if(!window.IntersectionObserver)return fn();
   const observer=new IntersectionObserver(entries=>{
     if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();fn()}
-  },{rootMargin:'350px 0px'});
+  },{rootMargin:['map','charts'].includes(id)?'350px 0px':'80px 0px'});
   observer.observe($(id));
 }
 function resource(url,css=false){
@@ -297,7 +334,7 @@ function watchSections(){
   if(watching)return;
   watching=true;
   near('hours',()=>{hoursReady=true;renderHours()});
-  near('week',()=>{detailsReady=true;renderDetails()});
+  near('week',()=>{detailsReady=true;renderDetails();updateAir(current)});
   near('charts',async()=>{
     try{await resource('https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js')}
     catch{try{await resource('https://unpkg.com/chart.js@4.4.7/dist/chart.umd.js')}catch{}}
