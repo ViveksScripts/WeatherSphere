@@ -2,6 +2,14 @@
 
 **A weather dashboard and software testing case study by [Vivek Yadav](https://github.com/ViveksScripts)**
 
+## 🚀 Live Demo
+
+🔗 **GitHub Pages:** [https://viveksscripts.github.io/WeatherSphere/](https://viveksscripts.github.io/WeatherSphere/)
+
+---
+
+## 📌 Overview
+
 [![Regression suite](https://img.shields.io/badge/Regression-22%2F22%20passed-167548)](weather.test.cjs)
 [![QA report](https://img.shields.io/badge/QA-4%20defects%20retested-2459c4)](QA.md)
 [![JavaScript](https://img.shields.io/badge/JavaScript-Vanilla-f7df1e?logo=javascript&logoColor=black)](script.js)
@@ -70,7 +78,7 @@ cd WeatherSphere
 npx --yes serve . -l 3000
 ~~~
 
-Open [localhost:3000](http://localhost:3000). Use localhost or HTTPS for browser permissions. If speech recognition is unavailable, type a city name.
+Open the local URL printed by the server. For a hosted demo, use [GitHub Pages](https://viveksscripts.github.io/WeatherSphere/). If speech recognition is unavailable, type a city name.
 
 ## Run the tests
 
@@ -82,7 +90,7 @@ node --test --test-reporter=spec weather.test.cjs
 ~~~
 
 **Latest QA pass · 18 December 2026**  
-Mobile Lighthouse performance on localhost was **85 median** across three runs (82, 85, 91). Accessibility, Best Practices and SEO each scored 100. Physical GPS and microphone checks remain open. See [test scope and limitations](QA.md#remaining-coverage).
+Mobile Lighthouse performance on a local test server was **85 median** across three runs (82, 85, 91). Accessibility, Best Practices and SEO each scored 100. Physical GPS and microphone checks remain open. See [test scope and limitations](QA.md#remaining-coverage).
 
 ## Repository guide
 
